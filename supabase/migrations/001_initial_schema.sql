@@ -223,21 +223,25 @@ alter table public.daily_reports enable row level security;
 alter table public.documents enable row level security;
 alter table public.audit_logs enable row level security;
 
--- Initial founder-only access model: authenticated users can access records
--- only after a trusted profile exists. Tighten by role before inviting others.
-create policy "profiles_self_read" on public.profiles for select to authenticated using (id = auth.uid());
-create policy "profiles_self_insert" on public.profiles for insert to authenticated with check (id = auth.uid());
-create policy "profiles_self_update" on public.profiles for update to authenticated using (id = auth.uid()) with check (id = auth.uid());
+-- Founder-controlled initial access. Create the founder profile through the
+-- Supabase SQL Editor using the authenticated user's UUID. No client-side
+-- self-registration can grant the founder role.
+create policy "profiles_self_read" on public.profiles
+  for select to authenticated using (id = auth.uid());
 
--- Initial single-founder workspace policies. Do not enable public/anon access.
-do $$
+-- Workspace access is granted only to a trusted founder/administrator profile.
+-- Add narrower role-based policies before inviting operators or clients.
+do $
 declare t text;
 begin
   foreach t in array array['departments','projects','tasks','activity_logs','ai_runs','research_sources','qa_reviews','clients','opportunities','quotations','invoices','payments','daily_reports','documents','audit_logs']
   loop
-    execute format('create policy "authenticated_workspace_access" on public.%I for all to authenticated using (auth.uid() is not null) with check (auth.uid() is not null)', t);
+    execute format(
+      'create policy "founder_admin_workspace_access" on public.%I for all to authenticated using (exists (select 1 from public.profiles p where p.id = auth.uid() and p.role in (''founder'',''administrator''))) with check (exists (select 1 from public.profiles p where p.id = auth.uid() and p.role in (''founder'',''administrator'')))',
+      t
+    );
   end loop;
-end $$;
+end $;
 
 insert into public.departments (name, description) values
 ('AI Strategy','AI strategy, assessments and adoption'),
